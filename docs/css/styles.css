@@ -434,6 +434,8 @@ input[type=range]::-moz-range-thumb {
 .input-prefix, .input-suffix { color: var(--ink-mute); padding: 0 6px; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 .modal-hint { font-size: 12px; color: var(--ink-mute); margin-top: 14px; line-height: 1.5; }
+.modal-toggle { display: flex; width: 100%; margin-bottom: 14px; }
+.modal-toggle .toggle-btn { flex: 1; padding: 8px 12px; }
 
 /* ====== FOOTER ====== */
 .footer {

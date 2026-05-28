@@ -223,24 +223,45 @@
     <header class="modal-head">
       <div>
         <div class="card-title">CONNECT TO NODE</div>
-        <div class="card-sub">Enter your ESP32 IP address (printed on its serial monitor)</div>
+        <div class="card-sub">Pick a transport and enter your node identifier</div>
       </div>
       <button class="icon-btn" id="closeModal" aria-label="Close">&times;</button>
     </header>
     <div class="modal-body">
-      <label class="ctrl-label">WebSocket host</label>
-      <div class="input-row">
-        <span class="input-prefix mono">ws://</span>
-        <input type="text" id="wsHost" placeholder="192.168.1.42" />
-        <span class="input-suffix mono">:81</span>
+      <div class="toggle modal-toggle">
+        <button class="toggle-btn active" data-conn="mqtt" id="connMqtt">CLOUD (MQTT)</button>
+        <button class="toggle-btn" data-conn="ws" id="connWs">LOCAL (WS)</button>
       </div>
+
+      <div id="connFieldMqtt">
+        <label class="ctrl-label">Device key</label>
+        <div class="input-row">
+          <span class="input-prefix mono">pyrosentry/</span>
+          <input type="text" id="mqttKey" placeholder="A1B2C3" autocomplete="off" />
+          <span class="input-suffix mono">/state</span>
+        </div>
+        <div class="modal-hint">
+          The ESP32 prints its device key on the serial monitor at boot.
+          Works from anywhere with internet &mdash; including this HTTPS page.
+        </div>
+      </div>
+
+      <div id="connFieldWs" hidden>
+        <label class="ctrl-label">ESP32 IP address</label>
+        <div class="input-row">
+          <span class="input-prefix mono">ws://</span>
+          <input type="text" id="wsHost" placeholder="192.168.1.42" />
+          <span class="input-suffix mono">:81</span>
+        </div>
+        <div class="modal-hint">
+          Lower latency, but only works if your laptop &amp; ESP32 are on the same WiFi
+          and you opened this page over <span class="mono">http://</span> (not GitHub Pages HTTPS).
+        </div>
+      </div>
+
       <div class="modal-actions">
         <button class="btn btn-ghost" id="useDemo">Use demo data</button>
         <button class="btn btn-primary" id="doConnect">Connect</button>
-      </div>
-      <div class="modal-hint">
-        Tip: serve the dashboard from the ESP32's IP (open <span class="mono">http://&lt;esp-ip&gt;</span>)
-        if your browser blocks the WebSocket from this HTTPS page.
       </div>
     </div>
   </div>
@@ -252,11 +273,13 @@
 </footer>
 
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<script src="https://unpkg.com/mqtt@5.3.4/dist/mqtt.min.js"></script>
 <script src="js/log.js"></script>
 <script src="js/audio.js"></script>
 <script src="js/radar.js"></script>
 <script src="js/charts.js"></script>
 <script src="js/simulator.js"></script>
+<script src="js/mqtt.js"></script>
 <script src="js/connection.js"></script>
 <script src="js/app.js"></script>
 </body>

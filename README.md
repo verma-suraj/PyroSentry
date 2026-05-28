@@ -21,7 +21,10 @@ Open `docs/index.html` directly, or host it on GitHub Pages and visit:
 https://<your-username>.github.io/PyroSentry/
 ```
 
-The dashboard runs in **demo mode** out of the box, so it looks alive even without an ESP32 attached. Click **Connect**, enter your ESP32's IP, and it switches to live telemetry over WebSocket.
+The dashboard runs in **demo mode** out of the box. Click **Connect** and pick one of two transports:
+
+- **CLOUD (MQTT)** — Enter the ESP32's device key (printed on its serial monitor at boot). Both the bot and the dashboard bridge through `broker.emqx.io` over secure WebSockets, so this works straight from the GitHub Pages HTTPS URL, from any network, even from a phone. This is the recommended path.
+- **LOCAL (WS)** — Enter the ESP32's IP address. Lower latency, but only works on the same WiFi and only when the dashboard is opened over `http://` (i.e. locally or from the ESP32 itself, not from the GitHub Pages HTTPS link).
 
 ### Features
 - Animated 180° radar with fading target pings
@@ -80,15 +83,18 @@ PyroSentry/
    ```
    cd firmware
    # Open firmware.ino in Arduino IDE
-   # Install: ESP32Servo, WebSockets (Markus Sattler), ArduinoJson
+   # Install: ESP32Servo, WebSockets (Markus Sattler), ArduinoJson, PubSubClient
    # Set WIFI_SSID / WIFI_PASSWORD at the top
    # Tools → Board → ESP32 Dev Module → Upload
    ```
-3. **Note the IP** printed in the serial monitor at 115200 baud.
-4. **Open the dashboard.** Either:
-   - Visit your GitHub Pages URL
-   - Or `open docs/index.html` locally
-5. Click **Connect**, enter the IP, hit **Connect**.
+3. Open **Tools → Serial Monitor @ 115200** and grab the **device key** the firmware prints:
+   ```
+   ==============================
+     DEVICE KEY: A1B2C3
+   ==============================
+   ```
+4. **Open the dashboard** (your GitHub Pages URL or `docs/index.html` locally).
+5. Click **Connect → CLOUD (MQTT)**, paste the device key, hit **Connect**. You're live.
 
 ## Host it on GitHub Pages
 
@@ -104,7 +110,7 @@ PyroSentry/
 2. Repo **Settings → Pages → Source: `main` / `/docs`** → Save.
 3. After ~1 minute your dashboard is live at `https://<you>.github.io/PyroSentry/`.
 
-> **Mixed-content note:** GitHub Pages is HTTPS, but the ESP32 WebSocket is plain `ws://`. Most modern browsers block this. The cleanest workaround for live demos is to open the dashboard from the ESP32 itself (`http://<esp-ip>/`) which loads the same UI from a local copy, or open `docs/index.html` from disk. The hosted GitHub Pages version is still useful as a polished public demo running on simulated data.
+> **Why two transports?** GitHub Pages forces HTTPS, but the ESP32's local WebSocket is plain `ws://`, which browsers block as mixed content. The MQTT path solves this — both sides talk to a public broker over secure WebSockets (`wss://`), so the GitHub Pages URL gets live telemetry from anywhere. The local WS path is kept around for low-latency on-network demos.
 
 ## Keyboard shortcuts
 
@@ -117,8 +123,9 @@ PyroSentry/
 
 ## Tech stack
 
-- **Firmware:** Arduino / C++ on ESP32, ESP32Servo, WebSocketsServer, ArduinoJson
-- **Dashboard:** Vanilla JS, Canvas2D radar, Chart.js, Web Audio API, Speech Synthesis API
+- **Firmware:** Arduino / C++ on ESP32, ESP32Servo, WebSocketsServer, ArduinoJson, PubSubClient (MQTT)
+- **Dashboard:** Vanilla JS, Canvas2D radar, Chart.js, mqtt.js, Web Audio API, Speech Synthesis API
+- **Broker:** `broker.emqx.io` (free public MQTT — ESP32 on `:1883` plain TCP, dashboard on `wss://:8084/mqtt`)
 - **Layout:** CSS grid, glassmorphism, fully responsive
 
 ## License

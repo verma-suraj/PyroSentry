@@ -224,16 +224,31 @@
     $('closeModal').addEventListener('click', () => closeModal());
     $('useDemo').addEventListener('click', () => {
       closeModal();
-      PyroNet.disconnect();
+      PyroNet.startDemo();
       PyroLog.add('info', 'Demo mode resumed');
     });
+    $('connMqtt').addEventListener('click', () => setConnTab('mqtt'));
+    $('connWs').addEventListener('click',   () => setConnTab('ws'));
+
     $('doConnect').addEventListener('click', () => {
-      const h = $('wsHost').value.trim();
-      if (!h) return;
-      localStorage.setItem('pyro:host', h);
-      closeModal();
-      PyroLog.add('info', `Connecting to ${h}`);
-      PyroNet.connect(h);
+      const tab = currentConnTab();
+      if (tab === 'mqtt') {
+        const k = $('mqttKey').value.trim().toUpperCase();
+        if (!k) return;
+        localStorage.setItem('pyro:mode', 'mqtt');
+        localStorage.setItem('pyro:key', k);
+        closeModal();
+        PyroLog.add('info', `Connecting via MQTT to ${k}`);
+        PyroNet.startMqtt(k);
+      } else {
+        const h = $('wsHost').value.trim();
+        if (!h) return;
+        localStorage.setItem('pyro:mode', 'ws');
+        localStorage.setItem('pyro:host', h);
+        closeModal();
+        PyroLog.add('info', `Connecting via WS to ${h}`);
+        PyroNet.startWs(h);
+      }
     });
 
     // Keyboard shortcuts
@@ -253,11 +268,27 @@
     });
   }
 
+  function setConnTab(tab) {
+    $('connMqtt').classList.toggle('active', tab === 'mqtt');
+    $('connWs').classList.toggle('active',   tab === 'ws');
+    $('connFieldMqtt').hidden = (tab !== 'mqtt');
+    $('connFieldWs').hidden   = (tab !== 'ws');
+  }
+  function currentConnTab() {
+    return $('connMqtt').classList.contains('active') ? 'mqtt' : 'ws';
+  }
   function openModal() {
     $('connectModal').hidden = false;
-    const saved = localStorage.getItem('pyro:host');
-    if (saved) $('wsHost').value = saved;
-    setTimeout(() => $('wsHost').focus(), 50);
+    const savedKey  = localStorage.getItem('pyro:key');
+    const savedHost = localStorage.getItem('pyro:host');
+    const savedMode = localStorage.getItem('pyro:mode') || 'mqtt';
+    if (savedKey)  $('mqttKey').value = savedKey;
+    if (savedHost) $('wsHost').value  = savedHost;
+    setConnTab(savedMode);
+    setTimeout(() => {
+      const el = savedMode === 'ws' ? $('wsHost') : $('mqttKey');
+      el && el.focus();
+    }, 50);
   }
   function closeModal() { $('connectModal').hidden = true; }
 
@@ -272,13 +303,15 @@
     PyroLog.add('info', 'Command center online');
     PyroLog.add('info', 'Awaiting node — running simulation');
 
-    const saved = localStorage.getItem('pyro:host');
-    if (saved) {
-      // Auto-attempt the saved host but stay in demo if it fails.
-      PyroNet.startDemo();
-      setTimeout(() => PyroNet.connect(saved), 600);
-    } else {
-      PyroNet.startDemo();
+    const savedMode = localStorage.getItem('pyro:mode');
+    const savedKey  = localStorage.getItem('pyro:key');
+    const savedHost = localStorage.getItem('pyro:host');
+
+    PyroNet.startDemo();
+    if (savedMode === 'mqtt' && savedKey) {
+      setTimeout(() => PyroNet.startMqtt(savedKey), 600);
+    } else if (savedMode === 'ws' && savedHost) {
+      setTimeout(() => PyroNet.startWs(savedHost), 600);
     }
   }
 

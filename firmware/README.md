@@ -7,6 +7,7 @@
 | `ESP32Servo` | Kevin Harrington / John K. Bennett |
 | `WebSockets` | Markus Sattler |
 | `ArduinoJson` | Benoit Blanchon |
+| `PubSubClient` | Nick O'Leary |
 
 ## Board setup (Arduino IDE)
 
@@ -57,6 +58,17 @@ Upload, then open **Tools → Serial Monitor @ 115200**. You'll see:
 
 Put that IP into the dashboard's **Connect** dialog.
 
+## Transports
+
+The firmware publishes the same state packet on **both** transports simultaneously, 10 Hz each:
+
+| Transport | URL | When to use |
+| --- | --- | --- |
+| Local WebSocket | `ws://<esp-ip>:81/` | Same WiFi, dashboard opened over `http://` |
+| MQTT (cloud) | `pyrosentry/<DEVICE_KEY>/state` on `broker.emqx.io` | Anywhere with internet, including GitHub Pages HTTPS |
+
+The device key is a 6-char hex code derived from the ESP32 chip MAC. The firmware prints it in a big banner on boot. Override it by setting `DEVICE_KEY_OVERRIDE` at the top of the sketch.
+
 ## Protocol
 
 **State (ESP32 → browser, 10 Hz):**
@@ -86,4 +98,6 @@ Put that IP into the dashboard's **Connect** dialog.
 - **Servo jitters at boot** — ESP32Servo on some pins shares timers; the sketch already calls `allocateTimer(0)`. If you swap pins, allocate a different timer index.
 - **Pump never spins** — TB6612FNG `STBY` must be HIGH for any output. The sketch handles this whenever the pump turns on.
 - **"Always detecting fire"** — flip `FLAME_ACTIVE_LEVEL` to `HIGH`.
-- **WebSocket connects but no data** — confirm port `81` is reachable; some routers isolate IoT clients.
+- **MQTT shows `Lost · no data` on the dashboard** — open the serial monitor and confirm you see `[MQTT] Connecting as ... ok`. If you see `fail (rc=-2)`, your WiFi blocks outbound port 1883; try a hotspot.
+- **WS connects but no data** — confirm port `81` is reachable; some routers isolate IoT clients.
+- **Two dashboards see each other's commands** — make sure each ESP32 has a unique device key (default behaviour, since the key is derived from the chip MAC).
