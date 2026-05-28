@@ -1,0 +1,4 @@
+title: PyroSentry
+description: ESP32 fire detection & suppression bot — with an over-engineered web dashboard.
+include:
+  - docs

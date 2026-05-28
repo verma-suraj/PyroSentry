@@ -1,0 +1,50 @@
+/* PyroSentry — keyframes only */
+
+@keyframes pulse {
+  0%, 100% { transform: scale(1);   opacity: 1; }
+  50%      { transform: scale(1.25); opacity: 0.85; }
+}
+
+@keyframes alertGlow {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(255, 59, 59, 0.4), inset 0 0 30px rgba(255, 59, 59, 0.05); }
+  50%      { box-shadow: 0 0 0 8px rgba(255, 59, 59, 0), inset 0 0 50px rgba(255, 59, 59, 0.18); }
+}
+
+@keyframes meterPulse {
+  0%   { transform: translateX(-100%); }
+  100% { transform: translateX(0%);    }
+}
+
+@keyframes flicker {
+  0%, 100% { opacity: 1;   filter: drop-shadow(0 0 8px var(--red)); }
+  50%      { opacity: 0.75; filter: drop-shadow(0 0 16px var(--red)); }
+}
+
+@keyframes bars {
+  0%, 100% { transform: scaleY(0.35); }
+  50%      { transform: scaleY(1);    }
+}
+
+@keyframes slideIn {
+  from { opacity: 0; transform: translateX(-6px); }
+  to   { opacity: 1; transform: translateX(0);    }
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+@keyframes bootLoad {
+  0%   { width: 0%;   }
+  100% { width: 100%; }
+}
+
+@keyframes bootLine {
+  to { opacity: 1; }
+}
+
+@keyframes scan {
+  0%   { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}

@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0a0e14" />
+  <title>PyroSentry &middot; Fire Detection Command Center</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%94%A5%3C/text%3E%3C/svg%3E" />
+  <link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/styles.css" />
+  <link rel="stylesheet" href="css/animations.css" />
+</head>
+<body>
+
+<!-- ============== BOOT OVERLAY ============== -->
+<div id="bootOverlay" class="boot-overlay">
+  <div class="boot-content">
+    <div class="boot-logo">PYRO<span>SENTRY</span></div>
+    <div class="boot-sub">Autonomous Fire Suppression System</div>
+    <div class="boot-bar"><div class="boot-bar-fill"></div></div>
+    <div class="boot-lines" id="bootLines"></div>
+  </div>
+</div>
+
+<!-- ============== TOP BAR ============== -->
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-mark">
+      <svg viewBox="0 0 24 24" width="28" height="28"><path fill="currentColor" d="M12 2s4 4 4 8a4 4 0 1 1-8 0c0-1 .5-2 1-3 0 0 .5 2 1.5 2.5C10 7 11 5 11 3c1 0 1 -1 1 -1zM6 17h12l-2 5H8l-2-5z"/></svg>
+    </div>
+    <div class="brand-text">
+      <div class="brand-name">PYRO<span>SENTRY</span></div>
+      <div class="brand-sub">v1.0 &middot; Command Center</div>
+    </div>
+  </div>
+
+  <div class="topbar-mid">
+    <div class="pill" id="connPill">
+      <span class="dot dot-warn"></span>
+      <span id="connText">Demo Mode</span>
+    </div>
+    <div class="pill pill-quiet">
+      <span class="mono" id="clock">--:--:--</span>
+    </div>
+    <div class="pill pill-quiet">
+      <span class="mono">UPTIME</span>
+      <span class="mono" id="uptime">0s</span>
+    </div>
+  </div>
+
+  <div class="topbar-actions">
+    <button class="btn btn-ghost" id="muteBtn" title="Toggle audio alerts">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M19.07 4.93a10 10 0 010 14.14M15.54 8.46a5 5 0 010 7.07"/></svg>
+      <span>Audio</span>
+    </button>
+    <button class="btn btn-ghost" id="settingsBtn">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 11-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 110-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06A1.65 1.65 0 009 4.6a1.65 1.65 0 001-1.51V3a2 2 0 114 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 110 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
+      <span>Connect</span>
+    </button>
+  </div>
+</header>
+
+<!-- ============== ALERT BAR ============== -->
+<div class="alert-bar" id="alertBar" hidden>
+  <div class="alert-bar-inner">
+    <div class="alert-icon">!</div>
+    <div class="alert-body">
+      <div class="alert-title">FIRE DETECTED</div>
+      <div class="alert-sub" id="alertSub">Bearing 90&deg; &middot; Engaging suppression</div>
+    </div>
+    <div class="alert-meter">
+      <div class="alert-meter-bar"></div>
+    </div>
+  </div>
+</div>
+
+<!-- ============== MAIN GRID ============== -->
+<main class="grid">
+
+  <!-- Radar -->
+  <section class="card card-radar">
+    <header class="card-head">
+      <div>
+        <div class="card-title">SCAN FIELD</div>
+        <div class="card-sub">180&deg; thermal sweep</div>
+      </div>
+      <div class="card-head-right">
+        <span class="chip" id="modeChip">AUTO</span>
+        <span class="chip chip-quiet" id="sweepChip">SWEEPING</span>
+      </div>
+    </header>
+    <div class="radar-wrap">
+      <canvas id="radar"></canvas>
+      <div class="radar-readout">
+        <div><span>BEARING</span><b id="bearing">000&deg;</b></div>
+        <div><span>TARGETS</span><b id="targets">0</b></div>
+        <div><span>RANGE</span><b>~40cm</b></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Status cards -->
+  <section class="card card-status">
+    <header class="card-head"><div class="card-title">SYSTEM STATUS</div></header>
+    <div class="stat-grid">
+
+      <div class="stat" id="statThreat">
+        <div class="stat-label">THREAT LEVEL</div>
+        <div class="stat-value" id="threatValue">SAFE</div>
+        <div class="stat-meter"><div class="stat-meter-fill" id="threatFill"></div></div>
+      </div>
+
+      <div class="stat">
+        <div class="stat-label">SERVO ANGLE</div>
+        <div class="stat-value mono"><span id="angleValue">0</span><small>&deg;</small></div>
+        <div class="stat-meter"><div class="stat-meter-fill stat-fill-cyan" id="angleFill"></div></div>
+      </div>
+
+      <div class="stat" id="statPump">
+        <div class="stat-label">PUMP</div>
+        <div class="stat-value"><span id="pumpValue">IDLE</span></div>
+        <div class="pump-anim" id="pumpAnim"><i></i><i></i><i></i><i></i><i></i></div>
+      </div>
+
+      <div class="stat">
+        <div class="stat-label">DETECTIONS</div>
+        <div class="stat-value mono" id="detectCount">0</div>
+        <div class="stat-foot">Pump runs: <span id="pumpRuns">0</span></div>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- Controls -->
+  <section class="card card-controls">
+    <header class="card-head">
+      <div class="card-title">CONTROL DECK</div>
+      <div class="toggle">
+        <button class="toggle-btn active" data-mode="auto" id="modeAuto">AUTO</button>
+        <button class="toggle-btn" data-mode="manual" id="modeManual">MANUAL</button>
+      </div>
+    </header>
+
+    <div class="ctrl-block">
+      <label class="ctrl-label">SERVO TARGET <span class="mono" id="manualAngleLabel">90&deg;</span></label>
+      <input type="range" id="manualAngle" min="0" max="180" value="90" disabled />
+    </div>
+
+    <div class="ctrl-row">
+      <button class="btn btn-danger" id="pumpToggle" disabled>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v6m0 0a4 4 0 014 4c0 2-2 4-4 6-2-2-4-4-4-6a4 4 0 014-4z"/></svg>
+        PUMP
+      </button>
+      <button class="btn" id="buzzerToggle" disabled>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 8a6 6 0 0112 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10 21a2 2 0 004 0"/></svg>
+        BUZZER
+      </button>
+      <button class="btn btn-ghost" id="resetStats">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1015-6.7L21 3"/><path d="M21 3v6h-6"/></svg>
+        RESET
+      </button>
+    </div>
+
+    <div class="ctrl-keys">
+      <span class="kbd">A</span> Auto &middot;
+      <span class="kbd">M</span> Manual &middot;
+      <span class="kbd">P</span> Pump &middot;
+      <span class="kbd">&larr;</span><span class="kbd">&rarr;</span> Aim
+    </div>
+  </section>
+
+  <!-- Event log -->
+  <section class="card card-log">
+    <header class="card-head">
+      <div class="card-title">EVENT LOG</div>
+      <div class="card-sub" id="logCount">0 events</div>
+    </header>
+    <ul class="log" id="eventLog"></ul>
+  </section>
+
+  <!-- Heatmap -->
+  <section class="card card-heat">
+    <header class="card-head">
+      <div class="card-title">DETECTION HEATMAP</div>
+      <div class="card-sub">Hits per bearing</div>
+    </header>
+    <canvas id="heatmap"></canvas>
+    <div class="heat-axis"><span>0&deg;</span><span>45&deg;</span><span>90&deg;</span><span>135&deg;</span><span>180&deg;</span></div>
+  </section>
+
+  <!-- Telemetry -->
+  <section class="card card-tele">
+    <header class="card-head">
+      <div class="card-title">TELEMETRY</div>
+      <div class="card-sub">Live signal &amp; memory</div>
+    </header>
+    <canvas id="teleChart"></canvas>
+    <div class="tele-legend">
+      <span><i class="dot dot-cyan"></i> RSSI (dBm)</span>
+      <span><i class="dot dot-purple"></i> Free heap (KB)</span>
+    </div>
+  </section>
+
+  <!-- System info -->
+  <section class="card card-info">
+    <header class="card-head"><div class="card-title">NODE INFO</div></header>
+    <dl class="info">
+      <dt>Endpoint</dt>      <dd class="mono" id="infoIp">--</dd>
+      <dt>Latency</dt>       <dd class="mono" id="infoLatency">-- ms</dd>
+      <dt>Signal (RSSI)</dt> <dd class="mono" id="infoRssi">-- dBm</dd>
+      <dt>Free heap</dt>     <dd class="mono" id="infoHeap">-- KB</dd>
+      <dt>Pump runtime</dt>  <dd class="mono" id="infoPumpTime">0s</dd>
+      <dt>Firmware</dt>      <dd class="mono">PyroSentry 1.0</dd>
+    </dl>
+  </section>
+
+</main>
+
+<!-- ============== CONNECT MODAL ============== -->
+<div class="modal" id="connectModal" hidden>
+  <div class="modal-card">
+    <header class="modal-head">
+      <div>
+        <div class="card-title">CONNECT TO NODE</div>
+        <div class="card-sub">Enter your ESP32 IP address (printed on its serial monitor)</div>
+      </div>
+      <button class="icon-btn" id="closeModal" aria-label="Close">&times;</button>
+    </header>
+    <div class="modal-body">
+      <label class="ctrl-label">WebSocket host</label>
+      <div class="input-row">
+        <span class="input-prefix mono">ws://</span>
+        <input type="text" id="wsHost" placeholder="192.168.1.42" />
+        <span class="input-suffix mono">:81</span>
+      </div>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" id="useDemo">Use demo data</button>
+        <button class="btn btn-primary" id="doConnect">Connect</button>
+      </div>
+      <div class="modal-hint">
+        Tip: serve the dashboard from the ESP32's IP (open <span class="mono">http://&lt;esp-ip&gt;</span>)
+        if your browser blocks the WebSocket from this HTTPS page.
+      </div>
+    </div>
+  </div>
+</div>
+
+<footer class="footer">
+  <span>PyroSentry &middot; ESP32 firefighting bot &middot; major project demo</span>
+  <span class="mono" id="footerStamp"></span>
+</footer>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<script src="js/log.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/radar.js"></script>
+<script src="js/charts.js"></script>
+<script src="js/simulator.js"></script>
+<script src="js/connection.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
