@@ -5,45 +5,49 @@
  * When fire is detected the sweep halts, the buzzer
  * sounds, and the TB6612FNG drives a water pump.
  *
- * State is streamed to a browser dashboard over TWO
- * channels, in parallel:
- *   1. Local WebSocket (ws://<esp-ip>:81) - low latency
- *      when the laptop is on the same WiFi.
- *   2. MQTT over the public EMQX broker - so the
- *      GitHub Pages dashboard can stream live data
- *      over HTTPS-friendly WSS from anywhere.
+ * Telemetry is pushed to Firebase Realtime Database
+ * over HTTPS. The dashboard subscribes via the Firebase
+ * JS SDK, which uses a streaming WebSocket internally,
+ * so updates feel instant. This setup works straight
+ * from the GitHub Pages HTTPS URL with no mixed-content
+ * issues.
+ *
+ * Database layout:
+ *   /status       <- ESP32 writes telemetry (overwrite, ~5 Hz)
+ *   /control      <- Dashboard writes desired state; ESP32 reads (~3 Hz)
+ *   /logs/<auto>  <- ESP32 appends event log entries
  *
  * Libraries (install via Arduino Library Manager):
  *   - ESP32Servo
- *   - WebSockets        by Markus Sattler
  *   - ArduinoJson       by Benoit Blanchon
- *   - PubSubClient      by Nick O'Leary
+ * (No Firebase library needed - we use the REST API
+ *  via the built-in WiFiClientSecure + HTTPClient.)
  */
 
 #include <WiFi.h>
-#include <WebServer.h>
-#include <WebSocketsServer.h>
+#include <HTTPClient.h>
+#include <WiFiClientSecure.h>
 #include <ArduinoJson.h>
 #include <ESP32Servo.h>
-#include <PubSubClient.h>
 
 // ===================== USER CONFIG =====================
-const char* WIFI_SSID     = "YOUR_WIFI_SSID";
-const char* WIFI_PASSWORD = "YOUR_WIFI_PASSWORD";
+const char* WIFI_SSID     = "surajverma";
+const char* WIFI_PASSWORD = "987654321";
 
-// Free public MQTT broker. Works out of the box.
-// ESP32 publishes on plain :1883; browser subscribes on
-// secure wss://broker.emqx.io:8084/mqtt - so the
-// HTTPS GitHub Pages page can read it without mixed-
-// content errors.
-const char* MQTT_HOST = "broker.emqx.io";
-const int   MQTT_PORT = 1883;
+// Firebase Realtime Database host. Same project as the
+// Smart EV Charger app - we just live under a different
+// subtree (see FB_BASE below).
+const char* FIREBASE_HOST = "smart-ev-charger-90cea-default-rtdb.asia-southeast1.firebasedatabase.app";
 
-// Optional: override the device key. Leave empty to
-// auto-derive a unique key from the ESP32 chip MAC.
-// Whatever you set here goes into the dashboard's
-// "Device Key" field.
-const char* DEVICE_KEY_OVERRIDE = "";
+// Optional database secret (legacy auth token). Leave empty
+// for test-mode rules. With test-mode rules below this works
+// out of the box.
+const char* FIREBASE_AUTH = "";
+
+// All PyroSentry data lives under this path so the EV
+// charger app's /status, /control, /logs aren't touched.
+// Must match DB_PREFIX in docs/js/firebase-config.js.
+#define FB_BASE "/pyrosentry"
 
 // Flame sensor: most KY-026 / IR flame modules pull the
 // digital pin LOW when a flame is detected. If yours is
@@ -56,6 +60,10 @@ const int SWEEP_STEP_DELAY_MS = 25;
 // How long to keep pumping after the flame disappears.
 const unsigned long PUMP_HOLDOVER_MS = 4000;
 
+// Firebase write/read cadence
+const unsigned long STATUS_PUSH_MS  = 250;   // status PUT
+const unsigned long CONTROL_POLL_MS = 400;   // control GET
+
 // ===================== PIN MAP ========================
 #define PIN_IR_SENSOR   33
 #define PIN_SERVO       13
@@ -66,14 +74,8 @@ const unsigned long PUMP_HOLDOVER_MS = 4000;
 
 // ===================== STATE ==========================
 Servo scanServo;
-WebServer http(80);
-WebSocketsServer ws(81);
-WiFiClient   mqttSock;
-PubSubClient mqtt(mqttSock);
-
-String deviceKey;
-String topicState;
-String topicCmd;
+WiFiClientSecure fbClient;
+HTTPClient       fbHttp;
 
 int   currentAngle = 0;
 bool  sweepForward = true;
@@ -82,13 +84,13 @@ int   fireAngle    = -1;
 bool  pumpActive   = false;
 bool  buzzerActive = false;
 bool  autoMode     = true;
-int   manualAngle  = 90;
 
 unsigned long lastSweepStep   = 0;
 unsigned long fireSeenAt      = 0;
-unsigned long lastBroadcast   = 0;
-unsigned long lastMqttRetry   = 0;
+unsigned long lastStatusPush  = 0;
+unsigned long lastControlPoll = 0;
 unsigned long bootMillis      = 0;
+unsigned long lastResetAt     = 0;  // server timestamp last applied
 
 unsigned int totalFires        = 0;
 unsigned int totalPumpRuns     = 0;
@@ -142,24 +144,53 @@ void connectWifi() {
   }
 }
 
-String computeDeviceKey() {
-  if (DEVICE_KEY_OVERRIDE && strlen(DEVICE_KEY_OVERRIDE) > 0) {
-    return String(DEVICE_KEY_OVERRIDE);
+// ===================== FIREBASE (REST) ================
+String fbUrl(const char* path) {
+  String u = "https://";
+  u += FIREBASE_HOST;
+  u += path;
+  u += ".json";
+  if (FIREBASE_AUTH && strlen(FIREBASE_AUTH) > 0) {
+    u += "?auth=";
+    u += FIREBASE_AUTH;
   }
-  uint64_t chipid = ESP.getEfuseMac();
-  char buf[13];
-  sprintf(buf, "%04X%08X",
-          (uint16_t)(chipid >> 32),
-          (uint32_t)chipid);
-  String s = String(buf);
-  // Last 6 hex digits - short enough to type, unique enough.
-  return s.substring(s.length() - 6);
+  return u;
 }
 
-// ===================== JSON BUILDER ===================
-void buildStatePayload(String& out) {
+bool fbPut(const char* path, const String& json) {
+  if (WiFi.status() != WL_CONNECTED) return false;
+  fbHttp.setReuse(true);
+  fbHttp.begin(fbClient, fbUrl(path));
+  fbHttp.addHeader("Content-Type", "application/json");
+  int code = fbHttp.sendRequest("PUT", (uint8_t*)json.c_str(), json.length());
+  fbHttp.end();
+  return code >= 200 && code < 300;
+}
+
+bool fbGet(const char* path, String& out) {
+  if (WiFi.status() != WL_CONNECTED) return false;
+  fbHttp.setReuse(true);
+  fbHttp.begin(fbClient, fbUrl(path));
+  int code = fbHttp.GET();
+  bool ok = (code == 200);
+  if (ok) out = fbHttp.getString();
+  fbHttp.end();
+  return ok;
+}
+
+bool fbPost(const char* path, const String& json) {
+  if (WiFi.status() != WL_CONNECTED) return false;
+  fbHttp.setReuse(true);
+  fbHttp.begin(fbClient, fbUrl(path));
+  fbHttp.addHeader("Content-Type", "application/json");
+  int code = fbHttp.POST(json);
+  fbHttp.end();
+  return code >= 200 && code < 300;
+}
+
+// ===================== STATUS PUSH ====================
+void pushStatus() {
   StaticJsonDocument<384> doc;
-  doc["type"]            = "state";
   doc["angle"]           = currentAngle;
   doc["fire"]            = fireDetected;
   doc["fireAngle"]       = fireAngle;
@@ -173,115 +204,61 @@ void buildStatePayload(String& out) {
   doc["rssi"]            = WiFi.RSSI();
   doc["freeHeap"]        = ESP.getFreeHeap();
   doc["ip"]              = WiFi.localIP().toString();
-  doc["deviceKey"]       = deviceKey;
-  serializeJson(doc, out);
+  // server timestamp marker - dashboard uses this for "last seen"
+  JsonObject ts = doc.createNestedObject("t");
+  ts[".sv"] = "timestamp";
+
+  String body;
+  serializeJson(doc, body);
+  fbPut(FB_BASE "/status", body);
 }
 
-// ===================== COMMAND DISPATCH ===============
-void applyCommand(const String& msg) {
-  StaticJsonDocument<256> doc;
-  if (deserializeJson(doc, msg)) return;
+// ===================== LOG PUSH =======================
+void pushLog(const char* level, const String& msg) {
+  StaticJsonDocument<192> doc;
+  doc["lvl"] = level;
+  doc["msg"] = msg;
+  JsonObject ts = doc.createNestedObject("t");
+  ts[".sv"] = "timestamp";
 
-  const char* cmd = doc["cmd"];
-  if (!cmd) return;
+  String body;
+  serializeJson(doc, body);
+  fbPost(FB_BASE "/logs", body);
+}
 
-  if      (strcmp(cmd, "mode") == 0)   { autoMode = doc["auto"] | true; }
-  else if (strcmp(cmd, "angle") == 0)  { manualAngle = doc["value"] | 90; if (!autoMode) moveServo(manualAngle); }
-  else if (strcmp(cmd, "pump") == 0)   { if (!autoMode) setPump(doc["on"] | false); }
-  else if (strcmp(cmd, "buzzer") == 0) { if (!autoMode) setBuzzer(doc["on"] | false); }
-  else if (strcmp(cmd, "reset") == 0)  {
+// ===================== CONTROL POLL ===================
+void pollControl() {
+  String resp;
+  if (!fbGet(FB_BASE "/control", resp)) return;
+  if (resp.length() == 0 || resp == "null") return;
+
+  StaticJsonDocument<384> doc;
+  if (deserializeJson(doc, resp)) return;
+
+  bool newAuto = doc["autoMode"] | true;
+  autoMode = newAuto;
+
+  int   wantAngle  = doc["manualAngle"]  | 90;
+  bool  wantPump   = doc["manualPump"]   | false;
+  bool  wantBuzz   = doc["manualBuzzer"] | false;
+
+  if (!autoMode) {
+    moveServo(wantAngle);
+    setPump(wantPump);
+    setBuzzer(wantBuzz);
+  }
+
+  // One-shot reset: dashboard writes resetAt = serverTimestamp().
+  // ESP32 applies once per new timestamp.
+  unsigned long resetAt = doc["resetAt"] | 0UL;
+  if (resetAt > 0 && resetAt != lastResetAt) {
+    lastResetAt = resetAt;
     totalFires = 0;
     totalPumpRuns = 0;
     totalPumpRuntime = 0;
+    pushLog("info", "Stats cleared from dashboard");
+    Serial.println("[CTRL] stats reset");
   }
-}
-
-// ===================== WEBSOCKET (local) ==============
-void broadcastWs(const String& payload) {
-  ws.broadcastTXT(payload);
-}
-
-void onWsEvent(uint8_t client, WStype_t type, uint8_t* payload, size_t length) {
-  switch (type) {
-    case WStype_CONNECTED: {
-      Serial.printf("[WS] Client %u connected\n", client);
-      String out; buildStatePayload(out);
-      ws.sendTXT(client, out);
-      break;
-    }
-    case WStype_DISCONNECTED:
-      Serial.printf("[WS] Client %u disconnected\n", client);
-      break;
-    case WStype_TEXT: {
-      String msg = String((char*)payload);
-      StaticJsonDocument<64> doc;
-      if (!deserializeJson(doc, msg) && doc["cmd"] == "ping") {
-        StaticJsonDocument<64> pong;
-        pong["type"] = "pong";
-        String out; serializeJson(pong, out);
-        ws.sendTXT(client, out);
-        return;
-      }
-      applyCommand(msg);
-      String out; buildStatePayload(out);
-      ws.broadcastTXT(out);
-      break;
-    }
-    default: break;
-  }
-}
-
-// ===================== MQTT (cloud) ===================
-void onMqttMessage(char* topic, byte* payload, unsigned int length) {
-  String msg;
-  msg.reserve(length);
-  for (unsigned int i = 0; i < length; i++) msg += (char)payload[i];
-  Serial.printf("[MQTT] cmd: %s\n", msg.c_str());
-  applyCommand(msg);
-}
-
-void connectMqtt() {
-  if (WiFi.status() != WL_CONNECTED) return;
-  if (mqtt.connected()) return;
-  if (millis() - lastMqttRetry < 3000) return;
-  lastMqttRetry = millis();
-
-  String clientId = "pyro-" + deviceKey + "-" + String((uint32_t)esp_random(), HEX);
-  Serial.printf("[MQTT] Connecting as %s ... ", clientId.c_str());
-  if (mqtt.connect(clientId.c_str())) {
-    Serial.println("ok");
-    mqtt.subscribe(topicCmd.c_str());
-    Serial.printf("[MQTT] Subscribed to %s\n", topicCmd.c_str());
-    Serial.printf("[MQTT] Publishing on %s\n", topicState.c_str());
-  } else {
-    Serial.printf("fail (rc=%d)\n", mqtt.state());
-  }
-}
-
-void publishMqtt(const String& payload) {
-  if (mqtt.connected()) {
-    mqtt.publish(topicState.c_str(), payload.c_str());
-  }
-}
-
-// ===================== HTTP (info page) ===============
-void handleRoot() {
-  String html = "<!doctype html><meta charset=utf-8>"
-                "<title>PyroSentry</title>"
-                "<style>body{font-family:system-ui;background:#0a0e14;color:#e6f1ff;"
-                "padding:40px;max-width:640px;margin:auto}h1{color:#ff6b35}"
-                "a{color:#00d4ff}code{background:#1a1f2e;padding:2px 6px;border-radius:4px}</style>"
-                "<h1>PyroSentry Node</h1>"
-                "<p>Device key (use this in the dashboard's Connect dialog):</p>"
-                "<p><code style='font-size:18px'>" + deviceKey + "</code></p>"
-                "<p>Local WebSocket: <code>ws://" + WiFi.localIP().toString() + ":81</code></p>"
-                "<p>MQTT bridge: <code>" + topicState + "</code></p>";
-  http.send(200, "text/html", html);
-}
-
-void handleStatusJson() {
-  String out; buildStatePayload(out);
-  http.send(200, "application/json", out);
 }
 
 // ===================== SETUP/LOOP =====================
@@ -305,43 +282,17 @@ void setup() {
 
   connectWifi();
 
-  deviceKey  = computeDeviceKey();
-  topicState = "pyrosentry/" + deviceKey + "/state";
-  topicCmd   = "pyrosentry/" + deviceKey + "/cmd";
+  fbClient.setInsecure();   // skip cert validation - fine for test mode
 
-  Serial.println();
-  Serial.println("==============================");
-  Serial.print  ("  DEVICE KEY: ");
-  Serial.println(deviceKey);
-  Serial.println("  (enter this in the dashboard's Connect dialog)");
-  Serial.println("==============================");
-  Serial.println();
-
-  http.on("/", handleRoot);
-  http.on("/status", handleStatusJson);
-  http.begin();
-
-  ws.begin();
-  ws.onEvent(onWsEvent);
-
-  mqtt.setServer(MQTT_HOST, MQTT_PORT);
-  mqtt.setCallback(onMqttMessage);
-  mqtt.setBufferSize(512);
-  connectMqtt();
+  Serial.print("[FB] Host: ");
+  Serial.println(FIREBASE_HOST);
 
   bootMillis = millis();
+  pushLog("info", "PyroSentry online");
   Serial.println("[PyroSentry] ready");
 }
 
 void loop() {
-  http.handleClient();
-  ws.loop();
-
-  if (WiFi.status() == WL_CONNECTED) {
-    if (!mqtt.connected()) connectMqtt();
-    mqtt.loop();
-  }
-
   bool flameNow = (digitalRead(PIN_IR_SENSOR) == FLAME_ACTIVE_LEVEL);
 
   if (autoMode) {
@@ -350,17 +301,19 @@ void loop() {
         fireDetected = true;
         fireAngle    = currentAngle;
         totalFires++;
-        Serial.printf("[FIRE] detected @ %d deg\n", fireAngle);
+        Serial.printf("[FIRE] @ %d deg\n", fireAngle);
+        pushLog("fire", String("Flame detected at ") + fireAngle + String((char)0xC2) + String((char)0xB0));
       }
       fireSeenAt = millis();
-      setPump(true);
-      setBuzzer(true);
+      if (!pumpActive)  { setPump(true);  pushLog("pump", "Pump engaged"); }
+      if (!buzzerActive) setBuzzer(true);
     } else if (fireDetected && (millis() - fireSeenAt > PUMP_HOLDOVER_MS)) {
       Serial.println("[FIRE] cleared");
       fireDetected = false;
       fireAngle    = -1;
-      setPump(false);
-      setBuzzer(false);
+      if (pumpActive)  { setPump(false);  pushLog("info", "Pump disengaged"); }
+      if (buzzerActive) setBuzzer(false);
+      pushLog("clear", "Area clear, sweep resumed");
     }
 
     if (!fireDetected && (millis() - lastSweepStep >= SWEEP_STEP_DELAY_MS)) {
@@ -373,15 +326,22 @@ void loop() {
   } else {
     if (flameNow != fireDetected) {
       fireDetected = flameNow;
-      if (flameNow) { fireAngle = currentAngle; totalFires++; }
-      else          { fireAngle = -1; }
+      if (flameNow) {
+        fireAngle = currentAngle;
+        totalFires++;
+        pushLog("fire", String("Manual: flame at ") + currentAngle);
+      } else {
+        fireAngle = -1;
+      }
     }
   }
 
-  if (millis() - lastBroadcast >= 100) {
-    lastBroadcast = millis();
-    String payload; buildStatePayload(payload);
-    broadcastWs(payload);
-    publishMqtt(payload);
+  if (millis() - lastStatusPush >= STATUS_PUSH_MS) {
+    lastStatusPush = millis();
+    pushStatus();
+  }
+  if (millis() - lastControlPoll >= CONTROL_POLL_MS) {
+    lastControlPoll = millis();
+    pollControl();
   }
 }

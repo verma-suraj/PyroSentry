@@ -217,51 +217,41 @@
 
 </main>
 
-<!-- ============== CONNECT MODAL ============== -->
+<!-- ============== SETUP MODAL ============== -->
 <div class="modal" id="connectModal" hidden>
   <div class="modal-card">
     <header class="modal-head">
       <div>
-        <div class="card-title">CONNECT TO NODE</div>
-        <div class="card-sub">Pick a transport and enter your node identifier</div>
+        <div class="card-title">FIREBASE BRIDGE</div>
+        <div class="card-sub">How the dashboard talks to your ESP32</div>
       </div>
       <button class="icon-btn" id="closeModal" aria-label="Close">&times;</button>
     </header>
     <div class="modal-body">
-      <div class="toggle modal-toggle">
-        <button class="toggle-btn active" data-conn="mqtt" id="connMqtt">CLOUD (MQTT)</button>
-        <button class="toggle-btn" data-conn="ws" id="connWs">LOCAL (WS)</button>
+      <p class="modal-hint" style="margin-top:0">
+        The ESP32 writes telemetry to your Firebase Realtime Database
+        at <span class="mono">/status</span> and <span class="mono">/logs</span>;
+        this dashboard reads them live and writes commands to <span class="mono">/control</span>.
+      </p>
+
+      <label class="ctrl-label">Project</label>
+      <div class="input-row">
+        <input type="text" id="fbProjectField" readonly />
       </div>
 
-      <div id="connFieldMqtt">
-        <label class="ctrl-label">Device key</label>
-        <div class="input-row">
-          <span class="input-prefix mono">pyrosentry/</span>
-          <input type="text" id="mqttKey" placeholder="A1B2C3" autocomplete="off" />
-          <span class="input-suffix mono">/state</span>
-        </div>
-        <div class="modal-hint">
-          The ESP32 prints its device key on the serial monitor at boot.
-          Works from anywhere with internet &mdash; including this HTTPS page.
-        </div>
-      </div>
-
-      <div id="connFieldWs" hidden>
-        <label class="ctrl-label">ESP32 IP address</label>
-        <div class="input-row">
-          <span class="input-prefix mono">ws://</span>
-          <input type="text" id="wsHost" placeholder="192.168.1.42" />
-          <span class="input-suffix mono">:81</span>
-        </div>
-        <div class="modal-hint">
-          Lower latency, but only works if your laptop &amp; ESP32 are on the same WiFi
-          and you opened this page over <span class="mono">http://</span> (not GitHub Pages HTTPS).
-        </div>
+      <div class="modal-hint">
+        To wire your own ESP32:
+        <ol style="margin:8px 0 0 18px;padding:0;line-height:1.7">
+          <li>Create a Firebase project &amp; enable Realtime Database (test mode).</li>
+          <li>Copy your web app config into <span class="mono">docs/js/firebase-config.js</span>.</li>
+          <li>Copy the databaseURL host into <span class="mono">FIREBASE_HOST</span> in <span class="mono">firmware/firmware.ino</span>.</li>
+          <li>Flash &amp; power the ESP32 — it'll start streaming within seconds.</li>
+        </ol>
       </div>
 
       <div class="modal-actions">
-        <button class="btn btn-ghost" id="useDemo">Use demo data</button>
-        <button class="btn btn-primary" id="doConnect">Connect</button>
+        <a class="btn btn-ghost" id="fbConsoleLink" target="_blank" rel="noopener">Open console</a>
+        <button class="btn btn-primary" id="closeModalBtn">Got it</button>
       </div>
     </div>
   </div>
@@ -273,14 +263,12 @@
 </footer>
 
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
-<script src="https://unpkg.com/mqtt@5.3.4/dist/mqtt.min.js"></script>
 <script src="js/log.js"></script>
 <script src="js/audio.js"></script>
 <script src="js/radar.js"></script>
 <script src="js/charts.js"></script>
 <script src="js/simulator.js"></script>
-<script src="js/mqtt.js"></script>
 <script src="js/connection.js"></script>
-<script src="js/app.js"></script>
+<script type="module" src="js/app.js"></script>
 </body>
 </html>

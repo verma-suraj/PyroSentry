@@ -5,9 +5,9 @@
 | Library | Author |
 | --- | --- |
 | `ESP32Servo` | Kevin Harrington / John K. Bennett |
-| `WebSockets` | Markus Sattler |
 | `ArduinoJson` | Benoit Blanchon |
-| `PubSubClient` | Nick O'Leary |
+
+Everything else (`WiFi`, `HTTPClient`, `WiFiClientSecure`) ships with the ESP32 Arduino core — no Firebase library needed. We hit the Realtime Database REST API directly.
 
 ## Board setup (Arduino IDE)
 
@@ -15,18 +15,25 @@
    `https://raw.githubusercontent.com/espressif/arduino-esp32/gh-pages/package_esp32_index.json`
 2. **Tools → Board → Boards Manager** → install **esp32** by Espressif.
 3. **Tools → Board → ESP32 Dev Module**.
-4. **Tools → Upload Speed → 921600** (or 115200 if your USB cable is flaky).
+4. **Tools → Upload Speed → 921600** (drop to 115200 if uploads fail).
 
 ## Configure
 
 Open [`firmware.ino`](firmware.ino) and set:
 
 ```cpp
-const char* WIFI_SSID     = "YOUR_WIFI_SSID";
-const char* WIFI_PASSWORD = "YOUR_WIFI_PASSWORD";
+const char* WIFI_SSID     = "your-wifi";
+const char* WIFI_PASSWORD = "your-pass";
+
+// From the Firebase console -> databaseURL.
+// Strip "https://" and the trailing "/" -- just the host.
+const char* FIREBASE_HOST = "your-project-default-rtdb.asia-southeast1.firebasedatabase.app";
+
+// Optional. Leave empty if your DB rules are public (test mode).
+const char* FIREBASE_AUTH = "";
 ```
 
-If your flame sensor's digital output is HIGH on detection (some boards are inverted), change:
+If your flame sensor's digital output is HIGH on detection (some boards are inverted), flip:
 
 ```cpp
 const int FLAME_ACTIVE_LEVEL = LOW;   // or HIGH
@@ -45,59 +52,71 @@ const int FLAME_ACTIVE_LEVEL = LOW;   // or HIGH
 | TB6612FNG PWMA | 3V3 (full speed) |
 | TB6612FNG A01/A02 | water pump |
 
+## Firebase setup (one-time)
+
+1. <https://console.firebase.google.com> → Add project (skip Analytics).
+2. **Build → Realtime Database → Create**, pick a region, start in **Test mode**.
+3. **Rules** tab, paste, **Publish**:
+   ```json
+   {
+     "rules": {
+       "status":  { ".read": true, ".write": true },
+       "control": { ".read": true, ".write": true },
+       "logs":    { ".read": true, ".write": true }
+     }
+   }
+   ```
+4. **Project settings → Your apps → `</>`** to register a web app — copy that `firebaseConfig` block into `docs/js/firebase-config.js`.
+
 ## Flashing
 
-Upload, then open **Tools → Serial Monitor @ 115200**. You'll see:
+Upload, then **Tools → Serial Monitor @ 115200**. You should see:
 
 ```
 [PyroSentry] boot
 [WiFi] Connecting to ...
 [WiFi] Online @ 192.168.x.x
+[FB] Host: your-project-default-rtdb.asia-southeast1.firebasedatabase.app
 [PyroSentry] ready
 ```
 
-Put that IP into the dashboard's **Connect** dialog.
+Then open the dashboard — the status pill goes green and telemetry starts streaming.
 
-## Transports
+## Data shape
 
-The firmware publishes the same state packet on **both** transports simultaneously, 10 Hz each:
-
-| Transport | URL | When to use |
-| --- | --- | --- |
-| Local WebSocket | `ws://<esp-ip>:81/` | Same WiFi, dashboard opened over `http://` |
-| MQTT (cloud) | `pyrosentry/<DEVICE_KEY>/state` on `broker.emqx.io` | Anywhere with internet, including GitHub Pages HTTPS |
-
-The device key is a 6-char hex code derived from the ESP32 chip MAC. The firmware prints it in a big banner on boot. Override it by setting `DEVICE_KEY_OVERRIDE` at the top of the sketch.
-
-## Protocol
-
-**State (ESP32 → browser, 10 Hz):**
+**`/status` (ESP32 → DB, every 250 ms):**
 ```json
 {
-  "type": "state",
   "angle": 87, "fire": false, "fireAngle": -1,
   "pump": false, "buzzer": false, "mode": "auto",
   "uptime": 312, "totalFires": 1, "totalPumpRuns": 1,
   "pumpRuntimeMs": 4250, "rssi": -54, "freeHeap": 218400,
-  "ip": "192.168.1.42"
+  "ip": "192.168.1.42", "t": 1717000000000
 }
 ```
 
-**Commands (browser → ESP32):**
+**`/control` (dashboard → DB, polled by ESP32 every 400 ms):**
 ```json
-{ "cmd": "mode",   "auto": true|false }
-{ "cmd": "angle",  "value": 0..180 }    // manual mode only
-{ "cmd": "pump",   "on": true|false }   // manual mode only
-{ "cmd": "buzzer", "on": true|false }   // manual mode only
-{ "cmd": "reset" }
-{ "cmd": "ping" }
+{
+  "autoMode": true,
+  "manualAngle": 90,
+  "manualPump": false,
+  "manualBuzzer": false,
+  "resetAt": 1717000000000,
+  "requestedAt": 1717000000000
+}
+```
+
+**`/logs/<auto-key>` (ESP32 → DB, on events):**
+```json
+{ "lvl": "fire", "msg": "Flame detected at 47°", "t": 1717000000000 }
 ```
 
 ## Troubleshooting
 
-- **Servo jitters at boot** — ESP32Servo on some pins shares timers; the sketch already calls `allocateTimer(0)`. If you swap pins, allocate a different timer index.
-- **Pump never spins** — TB6612FNG `STBY` must be HIGH for any output. The sketch handles this whenever the pump turns on.
+- **`[WiFi] Failed`** — wrong SSID/password, or the ESP32 can't see the AP. Try a phone hotspot to confirm the board itself is fine.
+- **Status pill stays on "Connecting…"** — open the serial monitor; if you see no `[FB]` errors but the dashboard is silent, double-check that `FIREBASE_HOST` matches *exactly* what's in `docs/js/firebase-config.js → databaseURL`. They must be the same project.
+- **`fbPut` returns 401 / 403** — your Realtime Database rules aren't public. Use the test-mode rules above or set `FIREBASE_AUTH` to a database secret.
 - **"Always detecting fire"** — flip `FLAME_ACTIVE_LEVEL` to `HIGH`.
-- **MQTT shows `Lost · no data` on the dashboard** — open the serial monitor and confirm you see `[MQTT] Connecting as ... ok`. If you see `fail (rc=-2)`, your WiFi blocks outbound port 1883; try a hotspot.
-- **WS connects but no data** — confirm port `81` is reachable; some routers isolate IoT clients.
-- **Two dashboards see each other's commands** — make sure each ESP32 has a unique device key (default behaviour, since the key is derived from the chip MAC).
+- **Servo jitters at boot** — keep the servo on its own 5 V if you can; the sketch already calls `ESP32PWM::allocateTimer(0)`. If you swap the servo pin, allocate a different timer index.
+- **Pump never spins** — TB6612FNG `STBY` must be HIGH; the sketch handles this. Confirm the motor supply (VM) is 5–6 V with shared ground.

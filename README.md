@@ -21,10 +21,17 @@ Open `docs/index.html` directly, or host it on GitHub Pages and visit:
 https://<your-username>.github.io/PyroSentry/
 ```
 
-The dashboard runs in **demo mode** out of the box. Click **Connect** and pick one of two transports:
+The ESP32 streams telemetry into Firebase Realtime Database. The dashboard subscribes to it with the Firebase JS SDK (which uses a long-lived WebSocket under the hood), so updates feel instant — radar sweep, fire alerts, pump state, event log, all live, from anywhere with internet, straight from the GitHub Pages HTTPS URL.
 
-- **CLOUD (MQTT)** — Enter the ESP32's device key (printed on its serial monitor at boot). Both the bot and the dashboard bridge through `broker.emqx.io` over secure WebSockets, so this works straight from the GitHub Pages HTTPS URL, from any network, even from a phone. This is the recommended path.
-- **LOCAL (WS)** — Enter the ESP32's IP address. Lower latency, but only works on the same WiFi and only when the dashboard is opened over `http://` (i.e. locally or from the ESP32 itself, not from the GitHub Pages HTTPS link).
+If Firebase isn't configured yet (`docs/js/firebase-config.js` still has placeholders), the dashboard automatically runs in demo mode — handy for showing the UI before you wire up your project.
+
+### Database layout
+
+| Path | Direction | What's there |
+| --- | --- | --- |
+| `/pyrosentry/status` | ESP32 → dashboard | Current telemetry: angle, fire, pump, mode, rssi, uptime, counters |
+| `/pyrosentry/control` | dashboard → ESP32 | Desired state: autoMode, manualAngle, manualPump, manualBuzzer, resetAt |
+| `/pyrosentry/logs/<auto>` | ESP32 → dashboard | Append-only event log entries with server timestamps |
 
 ### Features
 - Animated 180° radar with fading target pings
@@ -66,8 +73,11 @@ PyroSentry/
 │   ├── .nojekyll
 │   ├── css/
 │   └── js/
+│       ├── firebase-config.js   <- put your Firebase keys here
+│       ├── app.js               <- ES module, talks to Firebase
+│       ├── connection.js, radar.js, charts.js, audio.js, log.js, simulator.js
 ├── firmware/
-│   ├── firmware.ino       ESP32 sketch
+│   ├── firmware.ino       ESP32 sketch (uses Firebase REST API)
 │   └── README.md
 ├── hardware/
 │   ├── connections.md     Wiring guide
@@ -78,23 +88,27 @@ PyroSentry/
 
 ## Quick start
 
+The Firebase project is already wired in — both [`docs/js/firebase-config.js`](docs/js/firebase-config.js) and `FIREBASE_HOST` in [`firmware/firmware.ino`](firmware/firmware.ino) point at the existing `smart-ev-charger-90cea` project. PyroSentry's data lives under `/pyrosentry/*` so it doesn't collide with the EV charger's `/status`, `/control`, `/logs`.
+
 1. **Wire it up.** See [hardware/connections.md](hardware/connections.md).
-2. **Flash the firmware.**
+2. **Open the Realtime Database rules** in the Firebase console and make sure `/pyrosentry` is readable + writable. Either add a rule for it on top of your existing block:
+   ```json
+   {
+     "rules": {
+       "status":     { ".read": true, ".write": true },
+       "control":    { ".read": true, ".write": true },
+       "logs":       { ".read": true, ".write": true },
+       "pyrosentry": { ".read": true, ".write": true }
+     }
+   }
    ```
-   cd firmware
-   # Open firmware.ino in Arduino IDE
-   # Install: ESP32Servo, WebSockets (Markus Sattler), ArduinoJson, PubSubClient
-   # Set WIFI_SSID / WIFI_PASSWORD at the top
-   # Tools → Board → ESP32 Dev Module → Upload
+   …or just go full test mode:
+   ```json
+   { "rules": { ".read": true, ".write": true } }
    ```
-3. Open **Tools → Serial Monitor @ 115200** and grab the **device key** the firmware prints:
-   ```
-   ==============================
-     DEVICE KEY: A1B2C3
-   ==============================
-   ```
-4. **Open the dashboard** (your GitHub Pages URL or `docs/index.html` locally).
-5. Click **Connect → CLOUD (MQTT)**, paste the device key, hit **Connect**. You're live.
+3. **Set WiFi credentials** at the top of `firmware/firmware.ino` (`WIFI_SSID` / `WIFI_PASSWORD`).
+4. **Flash the firmware.** Arduino IDE → board: **ESP32 Dev Module** → Upload. Libraries: **ESP32Servo**, **ArduinoJson**. No Firebase library — the sketch hits the REST API directly.
+5. **Open the dashboard** (GitHub Pages URL or `docs/index.html`). Within a few seconds the status pill at the top goes `LIVE · smart-ev-charger-90cea`, the radar starts sweeping, the event log fills up. Done.
 
 ## Host it on GitHub Pages
 
@@ -110,7 +124,7 @@ PyroSentry/
 2. Repo **Settings → Pages → Source: `main` / `/docs`** → Save.
 3. After ~1 minute your dashboard is live at `https://<you>.github.io/PyroSentry/`.
 
-> **Why two transports?** GitHub Pages forces HTTPS, but the ESP32's local WebSocket is plain `ws://`, which browsers block as mixed content. The MQTT path solves this — both sides talk to a public broker over secure WebSockets (`wss://`), so the GitHub Pages URL gets live telemetry from anywhere. The local WS path is kept around for low-latency on-network demos.
+> **Why Firebase?** GitHub Pages is HTTPS, the ESP32 normally speaks plain `ws://`, and browsers block that combination as mixed content. Firebase Realtime Database is HTTPS-native on both sides — the ESP32 pushes over `https://`, the dashboard subscribes over `wss://` via the Firebase SDK — so the GitHub Pages link gets real ESP32 data with zero CORS or mixed-content drama.
 
 ## Keyboard shortcuts
 
@@ -123,9 +137,9 @@ PyroSentry/
 
 ## Tech stack
 
-- **Firmware:** Arduino / C++ on ESP32, ESP32Servo, WebSocketsServer, ArduinoJson, PubSubClient (MQTT)
-- **Dashboard:** Vanilla JS, Canvas2D radar, Chart.js, mqtt.js, Web Audio API, Speech Synthesis API
-- **Broker:** `broker.emqx.io` (free public MQTT — ESP32 on `:1883` plain TCP, dashboard on `wss://:8084/mqtt`)
+- **Firmware:** Arduino / C++ on ESP32 — ESP32Servo, ArduinoJson, built-in HTTPClient + WiFiClientSecure for Firebase REST
+- **Dashboard:** Vanilla JS + ES modules, Canvas2D radar, Chart.js, Web Audio API, Speech Synthesis API
+- **Backend:** Firebase Realtime Database (free Spark tier is more than enough)
 - **Layout:** CSS grid, glassmorphism, fully responsive
 
 ## License

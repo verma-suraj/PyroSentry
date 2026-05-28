@@ -2,7 +2,7 @@
  * Append-only ring buffer rendered into #eventLog.
  */
 (function () {
-  const LIST_EL = () => document.getElementById('eventLog');
+  const LIST_EL  = () => document.getElementById('eventLog');
   const COUNT_EL = () => document.getElementById('logCount');
   const MAX_ITEMS = 60;
 
@@ -12,8 +12,8 @@
     return d.toTimeString().slice(0, 8);
   }
 
-  function add(level, msg) {
-    const item = { level, msg, t: new Date() };
+  function add(level, msg, when) {
+    const item = { level, msg, t: when instanceof Date ? when : new Date() };
     events.unshift(item);
     if (events.length > MAX_ITEMS) events.pop();
     render();
@@ -26,11 +26,15 @@
     list.innerHTML = events.map(e => `
       <li data-level="${e.level}">
         <span class="lvl"></span>
-        <span class="msg">${e.msg}</span>
+        <span class="msg">${escape(e.msg)}</span>
         <span class="ts">${fmtTime(e.t)}</span>
       </li>`).join('');
     const count = COUNT_EL();
     if (count) count.textContent = `${events.length} event${events.length === 1 ? '' : 's'}`;
+  }
+
+  function escape(s) {
+    return String(s).replace(/[<&>]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c]));
   }
 
   function clear() {
